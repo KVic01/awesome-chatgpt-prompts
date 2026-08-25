@@ -266,3 +266,25 @@ Currently no automated tests. When implementing:
 1. Update `prisma/schema.prisma`
 2. Run `npm run db:migrate` to create migration
 3. Update related TypeScript types if needed
+
+## Cursor Cloud specific instructions
+
+Standard commands live in the `## Commands` section above and in `package.json`. The notes below cover only non-obvious, environment-specific caveats. The startup update script already runs `npm install` (which triggers `postinstall` → `prisma generate`), so dependencies and the Prisma client are refreshed automatically on boot; the steps below are what a fresh agent still needs to do by hand.
+
+### Services
+- **PostgreSQL 16** (required): installed locally but does NOT auto-start on boot (no systemd). Start it with `sudo pg_ctlcluster 16 main start` before running the app, tests that hit the DB, or Prisma commands. Local credentials: user `postgres` / password `postgres`, database `prompts_chat`.
+- **Next.js dev server** (the app): `npm run dev` on `http://localhost:3000`. Health check: `GET /api/health` returns `{"status":"healthy","database":"connected"}` when the DB is reachable.
+
+### Environment file
+- `.env` is git-ignored and is created during setup (persists in the snapshot). It sets `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `AUTH_URL`, `AUTH_TRUST_HOST`. If `.env` is ever missing, recreate it pointing `DATABASE_URL`/`DIRECT_URL` at the local Postgres above.
+- Non-obvious: `prisma/schema.prisma` declares `directUrl = env("DIRECT_URL")`, and `prisma.config.ts` loads `.env` via `dotenv`, so **both** `DATABASE_URL` and `DIRECT_URL` must be set or all Prisma CLI commands fail with `Environment variable not found: DIRECT_URL`.
+
+### Database setup
+- Apply migrations: `npx prisma migrate deploy` (schema uses `@@map`, so DB tables are snake_case/plural, e.g. `users`, `prompts`).
+- Seed: `npm run db:seed`. It fetches remote data from `https://prompts.chat`; it successfully creates the admin user, categories, and tags, but currently creates 0 prompts (remote records fail the `content` required-field check). This is a remote-data issue, not a local setup problem — create prompts through the UI if you need sample data. Seeded admin login: `admin@prompts.chat` / `password123`.
+
+### Auth caveat for local testing
+- The default `prompts.config.ts` enables only OAuth providers (`github`, `google`, `apple`), which need external secrets and cannot be used locally. To exercise email/password login and authenticated flows (e.g. creating a prompt) locally, temporarily set `auth.providers` to `["credentials"]` (and `allowRegistration: true`) in `prompts.config.ts`, restart `npm run dev`, then log in as the seeded admin. Revert this change before committing — do not commit provider changes.
+
+### Node
+- The active runtime is Node 22 (`engines` requests `24.x`, but npm does not enforce it and everything — install, Prisma, lint, `vitest`, `next dev` — works on Node 22).
